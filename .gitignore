@@ -39,6 +39,7 @@ logs/
 # SQLite
 *.sqlite3
 *.db
+*.db.backup
 
 # Python build files
 build/

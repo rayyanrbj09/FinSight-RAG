@@ -1,6 +1,6 @@
 # FinSight RAG - Shared Project Guide and Status
 
-**Status assessed:** 2026-11-24
+**Status assessed:** 2026-11-28
 **Purpose:** Shared source of truth for the project goal, current implementation, agreed roadmap, and decisions.
 
 ## How we maintain this document
@@ -46,7 +46,7 @@ Question
 - **RAG:** retrieve source evidence first, then ask a language model to answer using that evidence rather than relying only on its general knowledge.
 - **Migration:** a versioned database change that can be applied safely to existing data as the schema evolves.
 
-## Implemented and verified at assessment
+## Implemented and verified
 
 - FastAPI application startup and a health endpoint in `main.py`.
 - Registration, login, and current-user profile routes in `routes/auth.py`.
@@ -55,9 +55,11 @@ Question
 - CRUD helpers for those records in `db/crud.py`.
 - PDF and text extraction, normalization, heuristic speaker/section detection, and word-based chunking in `services/parser.py`.
 - An authenticated `/ingest` route that validates basic upload metadata, rejects duplicate company/quarter/year transcripts, and saves the transcript and its chunks in one database transaction in `routes/ingest.py`.
-- Parser tests pass: **2 passed** using the system Python 3.14 when pytest is run from the project directory.
+- Uploader-private access for transcripts, chunks, sentiments, and vector-index metadata. Legacy data remains unowned unless ownership is verified.
+- The project virtual environment uses Python 3.13.5. The current test suite passes: **6 passed** with `.\venv\Scripts\python.exe -m pytest tests -q` (44 dependency/deprecation warnings).
+- Local PostgreSQL 18 is configured in Docker Compose, bound to `127.0.0.1:5434`. On 2026-11-28, Compose validation and `pg_isready` succeeded.
 
-## Not implemented yet
+## Not implemented or not yet verified
 
 These features appear in planning documents or configuration but are not part of the working application at this assessment:
 
@@ -66,27 +68,26 @@ These features appear in planning documents or configuration but are not part of
 - Query, cross-quarter comparison, sentiment, or trend-analysis endpoints.
 - S3 transcript storage or a background ingestion worker.
 - A token refresh endpoint, despite refresh-token issuance.
-- Database migrations.
-- A containerized application image: the repository's `Dockerfile` is empty, and `docker-compose.yml` currently defines PostgreSQL only.
-- Broad API, authorization, retrieval-quality, and production integration tests.
+- A complete migration chain: the current ownership migration has no parent and expects the application tables to exist. There is no initial-schema revision for a fresh database.
+- A verified SQLite-to-PostgreSQL data transfer. The local PostgreSQL service has not yet been migrated or loaded with the SQLite data.
+- Removal or restriction of startup `create_all()` behavior. Application startup currently calls `Base.metadata.create_all()`, which must not replace the reviewed migration process.
+- A containerized application image: the repository's `Dockerfile` is empty; Compose currently defines the database service only.
+- PostgreSQL migration/integration tests and broader retrieval-quality or production tests.
 
-The README, setup guide, and `BUILD_INDEX.py` describe a more complete system than the code currently implements. We will treat code plus passing tests as evidence of completion, and mark documentation-only capabilities as planned.
+The README, legacy architecture/API sections in the setup guide, and `BUILD_INDEX.py` describe a more complete system than the code currently implements. Treat code plus passing tests as evidence of completion, and mark documentation-only capabilities as planned.
 
-## Existing worktree changes at assessment
+## Local database migration baseline
 
-These changes were already present; they were not made as part of this document:
+- `earnings_analyzer.db` contains 3 users, 5 companies, 1 transcript, and 1 chunk. It has no `alembic_version` table and its transcript schema predates the ownership columns.
+- SQLite integrity check passed. A local backup exists at `earnings_analyzer_20261128_142438.db.backup`; keep it local and do not commit it.
+- The Docker PostgreSQL service accepts connections on `127.0.0.1:5434`. Its application schema and the SQLite data have not yet been migrated.
+- `.env` is ignored by Git and contains local configuration. Do not copy its credentials into tracked files.
 
-- Modified: `core/config.py` (adds TXT/TEXT to supported file types).
-- Modified: `main.py` (includes the ingestion router).
-- Untracked: `routes/ingest.py`, `services/parser.py`, and `tests/`.
-
-The project virtual environment uses Python 3.13.5 and is available. The project tests pass when run with `.\venv\Scripts\python.exe -m pytest tests -q`.
-
-## Important decisions to agree on
+## Important decisions
 
 1. **Transcript visibility:** Agreed: each user's uploaded transcripts are private to that uploader. Legacy transcripts without a recorded owner remain inaccessible until ownership is explicitly verified and assigned.
-2. **Vector storage:** Proposed first production direction: PostgreSQL with `pgvector`, keeping vectors and company/quarter metadata together. Confirm this against expected dataset size and operational needs before implementation.
-3. **AWS scope:** Confirm AWS account, region, Bedrock model access, and budget before creating resources. Start with a development environment.
+2. **Database direction:** Local development uses PostgreSQL in Docker. PostgreSQL with `pgvector` remains the proposed production database; use S3 for original transcript objects if/when object storage is implemented, not as the relational database.
+3. **AWS scope:** RDS provisioning is deferred. The proposed target is a private PostgreSQL RDS instance in `ap-southeast-2`, with a USD 20/month target budget. A secure application-to-database connection plan and least-privilege IAM policy are required before provisioning.
 4. **Ingestion processing:** Decide when upload volume warrants SQS and a separate worker; it is not required for the first local retrieval milestone.
 
 ## Proposed production direction on AWS
@@ -116,7 +117,6 @@ This is a planning baseline, not a commitment to finish a stage without review. 
 | Day | Proposed focus | Learning goal / completion evidence |
 | --- | --- | --- |
  | 1 | Agree on corpus visibility; make the test command/environment reproducible; record baseline | Understand authorization scope and repeatable testing |
- ````````````                            `
 | 2 | Design and add database migrations and the agreed ownership model | Understand schema evolution, tenant boundaries, and migration rollback |
 | 3 | Harden upload validation and parser behavior; add focused ingestion tests | Understand request validation, transaction boundaries, and failure cases |
 | 4 | Agree AWS development setup; add private S3 storage and IAM-role configuration | Understand object storage, IAM least privilege, and secret handling |
@@ -148,8 +148,14 @@ A roadmap item is done only when:
 - Reviewed the current FinSight project structure, implementation, docs, and test baseline.
 - Recorded the initial architecture, known gaps, AWS direction, and proposed roadmap in this document.
 - Implemented uploader-scoped transcript, chunk, sentiment, and vector-index access, with a migration that leaves legacy records unassigned.
-- Verified the test suite and legacy/fresh SQLite migration paths.
+- Backed up the local SQLite database and verified its integrity.
+- Configured and started the local PostgreSQL Docker service; verified it accepts connections.
+- Verified the current test suite: **6 passed**.
 
-### Next discussion
+### Next steps
 
-- Confirm the development AWS region/account and budget only when ready to plan provisioning.
+- Add a base migration for the pre-ownership schema and make the ownership migration depend on it.
+- Apply the migration chain to a fresh local PostgreSQL database and test its constraints.
+- Transfer the SQLite data while preserving IDs and relationships; leave legacy ownership null.
+- Verify counts, foreign keys, uniqueness, authorization behavior, and migration rollback protections.
+- Revisit AWS only after the local migration and secure private-network connectivity plan are verified.

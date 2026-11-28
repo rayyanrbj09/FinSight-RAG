@@ -1,37 +1,22 @@
-# 📊 Earnings Call Analyzer - Complete Build
+# FinSight RAG - Development Setup
 
 ## Overview
 
-A production-ready **Temporal RAG system** for analyzing earnings call transcripts across multiple quarters using **AWS Bedrock**, **PostgreSQL**, and **FAISS**.
+FinSight RAG currently provides FastAPI authentication, authenticated transcript upload, PDF/TXT parsing, chunking, and uploader-scoped corpus access. Cross-quarter retrieval, embeddings, generated analysis, and AWS deployment are planned capabilities, not currently implemented features. See [PROJECT_STATUS.md](./PROJECT_STATUS.md) for the verified implementation status.
 
-### ✨ Key Features
-- 🔄 Cross-quarter comparative analysis
-- 🎙️ Speaker segmentation (CEO, CFO, Analysts)
-- 📈 Sentiment analysis using Claude
-- 🔍 Semantic search with FAISS embeddings
-- 📊 Trend detection across quarters
-- ⚡ FastAPI REST API with async support
-- 🗂️ PostgreSQL metadata storage
-- 🤖 AWS Bedrock Claude for LLM + Titan for embeddings
+The architecture, API, and module lists later in this guide include parts of the original target design. They should not be read as a list of working endpoints or modules.
 
 ---
 
 ## 🏗️ Architecture
 
 ```
-PDF Input
-   ↓
-Parser (speaker segmentation, chunking)
-   ↓
-Embeddings (AWS Bedrock Titan)
-   ↓
-Vector Store (FAISS)
-   ↓
-Database (PostgreSQL - metadata + sentiment)
-   ↓
-RAG Pipeline (retrieval + Claude analysis)
-   ↓
-API Response (cross-quarter insights)
+Implemented:
+Authenticated upload -> PDF/TXT parsing -> chunking -> SQL records
+
+Planned:
+Question -> company/quarter filters -> vector retrieval
+         -> cross-quarter analysis with evidence citations
 ```
 
 ---
@@ -83,70 +68,74 @@ README.md                 # This file
 
 ### 1. Prerequisites
 
-- Python 3.10+
-- PostgreSQL 12+
-- AWS Account with Bedrock access
-- AWS CLI configured with credentials
+- Python 3.13.5 (the project virtual environment version)
+- Docker Desktop with Docker Compose
+- AWS account and Bedrock access only when working on the planned AWS integration
 
 ### 2. Setup
 
-```bash
-# Clone/navigate to project
-cd /path/to/FinSight-RAG
-
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Setup configuration
-cp .env.example .env
-# Edit .env with your AWS credentials and PostgreSQL URL
-```
-
-### 3. Database Setup
-
-```bash
-# Create PostgreSQL database
-createdb earnings_analyzer
-
-# Update DATABASE_URL in .env
-DATABASE_URL=postgresql://user:password@localhost:5432/earnings_analyzer
-```
-
-### Transcript ownership and migrations
-
-Each new transcript and vector-index record is scoped to the authenticated uploader. Existing records are preserved with no owner and are therefore unavailable through user-scoped access until an administrator explicitly assigns them.
-
-Run migrations from the repository root before starting the application after updating the code:
+On Windows, create the environment if needed and install the pinned dependencies:
 
 ```powershell
-.\venv\Scripts\python.exe -m alembic upgrade head
+py -3.13 -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-The migration adds nullable ownership fields so existing records are not assigned to a user without evidence. It also permits different users to upload the same company's transcript for the same quarter. Do not assign legacy records unless their owner is verified.
+### 3. Local PostgreSQL with Docker
+
+The development PostgreSQL service is defined in `docker-compose.yml`. It reads `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` from the ignored local `.env` file and binds only to `127.0.0.1:5434`.
+
+Add local values to `.env`; do not commit this file. Generate a URL-safe password locally, for example with `.\venv\Scripts\python.exe -c "import secrets; print(secrets.token_hex(32))"`.
+
+```dotenv
+POSTGRES_USER=finsight_dev
+POSTGRES_PASSWORD=<replace-with-generated-password>
+POSTGRES_DB=finsight_dev
+DATABASE_URL=postgresql://finsight_dev:<same-password>@127.0.0.1:5434/finsight_dev
+```
+
+Validate and start PostgreSQL:
+
+```powershell
+docker compose config --quiet
+docker compose up -d postgres
+docker compose ps
+docker compose exec -T postgres sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+Stop the service with `docker compose down`; this keeps the named database volume. Do not use `docker compose down -v` unless you intentionally want to delete that local database.
+
+The local service was verified running and accepting connections on 2026-11-28. Its application schema and the SQLite data have **not** yet been migrated into PostgreSQL.
+
+### Migration status and next steps
+
+The existing ownership migration does not create the initial application schema. A base migration for the pre-ownership schema must be added, and the ownership migration must be linked after it. Until that is done, do not run `alembic upgrade head` against a fresh PostgreSQL database or start the application against it: application startup currently calls `create_all()`, which is not a replacement for a reviewed migration history.
+
+The SQLite database at `earnings_analyzer.db` has no Alembic revision recorded and predates the ownership columns. It was backed up to `earnings_analyzer_20261128_142438.db.backup`; keep both files local and do not commit them. After the migration chain is ready:
+
+1. Apply the migrations to a fresh local PostgreSQL database.
+2. Transfer SQLite rows in foreign-key order, preserving IDs and relationships.
+3. Keep `owner_user_id` null for legacy transcripts and vector indices unless ownership is verified.
+4. Reset PostgreSQL ID sequences after importing explicit IDs.
+5. Compare source/target row counts and verify foreign keys, uniqueness, and uploader isolation.
+
+`migrations/env.py` reads `DATABASE_URL` from application settings, so confirm that `.env` points to the intended database before running Alembic commands.
 
 ### 4. AWS Bedrock Setup
 
-```bash
-# Configure AWS credentials
-aws configure
-
-# Verify access to Bedrock models
-aws bedrock list-foundation-models --region us-east-1
-```
+AWS/Bedrock setup is not required for local development. No RDS resources have been provisioned; production AWS work is deferred until a secure connection plan and least-privilege permissions are ready.
 
 ### 5. Run Application
 
 ```bash
 # Start FastAPI server
-python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+.\venv\Scripts\python.exe -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
 
 # Server running at http://localhost:8000
 # API docs at http://localhost:8000/docs
 ```
+
+Do not start the application against the new PostgreSQL database until its Alembic schema has been created and startup behavior has been reviewed.
 
 ---
 
@@ -304,22 +293,11 @@ API_PORT                # Default: 8000
 
 ## 🧪 Testing
 
-```bash
-# Run with test data
-python -m pytest tests/ -v
+Run tests using the project virtual environment:
 
-# Manual test
-python -c "
-from app.services.parser import parser
-from app.services.embedding import embeddings_client
-
-# Test parser
-text = 'Sample transcript text'
-
-# Test embeddings
-embedding = embeddings_client.embed_text('test query')
-print(f'Embedding dim: {embedding.shape}')
-"
+```powershell
+.\venv\Scripts\python.exe -m pytest tests -q
+```
 ```
 
 ---
@@ -430,7 +408,7 @@ Error: could not connect to server: No such file or directory
 ```
 **Solution:** Ensure PostgreSQL is running and DATABASE_URL is correct
 ```bash
-psql -U user -d earnings_analyzer -c "SELECT 1"
+docker compose exec postgres psql -U finsight_dev -d finsight_dev -c "SELECT 1"
 ```
 
 ### AWS Bedrock Access Denied
