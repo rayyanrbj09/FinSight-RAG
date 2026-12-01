@@ -105,15 +105,24 @@ docker compose exec -T postgres sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTG
 
 Stop the service with `docker compose down`; this keeps the named database volume. Do not use `docker compose down -v` unless you intentionally want to delete that local database.
 
-The local service was verified running and accepting connections on 2026-11-28. Its application schema and the SQLite data have **not** yet been migrated into PostgreSQL.
+The local service was verified running and accepting connections on 2026-11-28. Its application schema has been migrated; the SQLite data has **not** yet been transferred.
 
 ### Migration status and next steps
 
-The existing ownership migration does not create the initial application schema. A base migration for the pre-ownership schema must be added, and the ownership migration must be linked after it. Until that is done, do not run `alembic upgrade head` against a fresh PostgreSQL database or start the application against it: application startup currently calls `create_all()`, which is not a replacement for a reviewed migration history.
+The migration chain now creates the pre-ownership schema and then applies uploader ownership. It was applied to the fresh local PostgreSQL database on 2026-11-28; `alembic check` reported no differences from the ORM models. No SQLite data has been imported yet.
 
-The SQLite database at `earnings_analyzer.db` has no Alembic revision recorded and predates the ownership columns. It was backed up to `earnings_analyzer_20261128_142438.db.backup`; keep both files local and do not commit them. After the migration chain is ready:
+Run migrations before starting the application:
 
-1. Apply the migrations to a fresh local PostgreSQL database.
+```powershell
+.\venv\Scripts\python.exe -m alembic upgrade head
+.\venv\Scripts\python.exe -m alembic current
+```
+
+Application startup now checks that all required tables exist and the database is at the current Alembic head. It fails with instructions to apply migrations instead of creating tables with `create_all()`. `scripts/init_db.py` is retained as a one-off Alembic upgrade command.
+
+The SQLite database at `earnings_analyzer.db` has no Alembic revision recorded and predates the ownership columns. It was backed up to `earnings_analyzer_20261128_142438.db.backup`; keep both files local and do not commit them. To transfer its data safely:
+
+1. Confirm the PostgreSQL database is at the Alembic head.
 2. Transfer SQLite rows in foreign-key order, preserving IDs and relationships.
 3. Keep `owner_user_id` null for legacy transcripts and vector indices unless ownership is verified.
 4. Reset PostgreSQL ID sequences after importing explicit IDs.

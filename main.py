@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from core.config import settings
-from db.database import init_db
+from db.database import verify_database_schema
 from routes.auth import router as auth_router
 from routes.ingest import router as ingest_router
 
@@ -24,8 +24,8 @@ async def lifespan(app: FastAPI):
     """Manage application lifespan."""
     # Startup
     logger.info(f"Starting {settings.APP_NAME} v{settings.APP_VERSION}")
-    init_db()
-    logger.info("Database initialized")
+    verify_database_schema()
+    logger.info("Database migration state verified")
     yield
     # Shutdown
     logger.info("Shutting down application")

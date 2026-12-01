@@ -56,8 +56,10 @@ Question
 - PDF and text extraction, normalization, heuristic speaker/section detection, and word-based chunking in `services/parser.py`.
 - An authenticated `/ingest` route that validates basic upload metadata, rejects duplicate company/quarter/year transcripts, and saves the transcript and its chunks in one database transaction in `routes/ingest.py`.
 - Uploader-private access for transcripts, chunks, sentiments, and vector-index metadata. Legacy data remains unowned unless ownership is verified.
-- The project virtual environment uses Python 3.13.5. The current test suite passes: **6 passed** with `.\venv\Scripts\python.exe -m pytest tests -q` (44 dependency/deprecation warnings).
+- The project virtual environment uses Python 3.13.5. The current test suite passes: **8 passed** with `.\venv\Scripts\python.exe -m pytest tests -q`.
 - Local PostgreSQL 18 is configured in Docker Compose, bound to `127.0.0.1:5434`. On 2026-11-28, Compose validation and `pg_isready` succeeded.
+- An initial pre-ownership schema migration chained before the uploader-ownership migration. A fresh PostgreSQL database was upgraded to head, and `alembic check` found no differences from ORM metadata.
+- Application startup now requires all application tables and the current Alembic head; schema creation is no longer performed by startup. `scripts/init_db.py` applies Alembic migrations.
 
 ## Not implemented or not yet verified
 
@@ -68,11 +70,9 @@ These features appear in planning documents or configuration but are not part of
 - Query, cross-quarter comparison, sentiment, or trend-analysis endpoints.
 - S3 transcript storage or a background ingestion worker.
 - A token refresh endpoint, despite refresh-token issuance.
-- A complete migration chain: the current ownership migration has no parent and expects the application tables to exist. There is no initial-schema revision for a fresh database.
 - A verified SQLite-to-PostgreSQL data transfer. The local PostgreSQL service has not yet been migrated or loaded with the SQLite data.
-- Removal or restriction of startup `create_all()` behavior. Application startup currently calls `Base.metadata.create_all()`, which must not replace the reviewed migration process.
 - A containerized application image: the repository's `Dockerfile` is empty; Compose currently defines the database service only.
-- PostgreSQL migration/integration tests and broader retrieval-quality or production tests.
+- Automated PostgreSQL-specific migration tests and broader retrieval-quality or production tests. The migration chain is covered with SQLite tests and has also been manually verified against local PostgreSQL.
 
 The README, legacy architecture/API sections in the setup guide, and `BUILD_INDEX.py` describe a more complete system than the code currently implements. Treat code plus passing tests as evidence of completion, and mark documentation-only capabilities as planned.
 
@@ -80,7 +80,7 @@ The README, legacy architecture/API sections in the setup guide, and `BUILD_INDE
 
 - `earnings_analyzer.db` contains 3 users, 5 companies, 1 transcript, and 1 chunk. It has no `alembic_version` table and its transcript schema predates the ownership columns.
 - SQLite integrity check passed. A local backup exists at `earnings_analyzer_20261128_142438.db.backup`; keep it local and do not commit it.
-- The Docker PostgreSQL service accepts connections on `127.0.0.1:5434`. Its application schema and the SQLite data have not yet been migrated.
+- The Docker PostgreSQL service accepts connections on `127.0.0.1:5434`. Its application schema is at Alembic head; the SQLite data has not yet been transferred.
 - `.env` is ignored by Git and contains local configuration. Do not copy its credentials into tracked files.
 
 ## Important decisions
@@ -150,12 +150,13 @@ A roadmap item is done only when:
 - Implemented uploader-scoped transcript, chunk, sentiment, and vector-index access, with a migration that leaves legacy records unassigned.
 - Backed up the local SQLite database and verified its integrity.
 - Configured and started the local PostgreSQL Docker service; verified it accepts connections.
-- Verified the current test suite: **6 passed**.
+- Added the initial schema migration and linked the uploader-ownership revision after it.
+- Removed startup `create_all()` and added a fail-fast check for the current Alembic head and required tables. Updated the one-off database initialization script to run migrations.
+- Applied the migration chain to local PostgreSQL and verified schema parity with `alembic check`.
+- Verified the current test suite: **8 passed**.
 
 ### Next steps
 
-- Add a base migration for the pre-ownership schema and make the ownership migration depend on it.
-- Apply the migration chain to a fresh local PostgreSQL database and test its constraints.
 - Transfer the SQLite data while preserving IDs and relationships; leave legacy ownership null.
-- Verify counts, foreign keys, uniqueness, authorization behavior, and migration rollback protections.
+- Verify imported counts, foreign keys, uniqueness, authorization behavior, and migration rollback protections.
 - Revisit AWS only after the local migration and secure private-network connectivity plan are verified.
